@@ -8,6 +8,10 @@ import {
   OFFICIAL_BIRTHDAYS_SEED_VERSION,
   OFFICIAL_VOLUNTEER_BIRTHDAYS,
 } from "../src/data/officialBirthdays.ts";
+import {
+  DECEMBER_2026_SCHEDULE_ENTRIES,
+  DECEMBER_2026_SEED_VERSION,
+} from "../src/data/december2026Schedule.ts";
 
 export const GROUP_IDS_MANHA = [
   "manha-prof-3e4",
@@ -593,7 +597,10 @@ Regras importantes:
     const dataUrlMatch = imageBase64.match(/^data:([^;]+);base64,/);
     const resolvedMimeType =
       dataUrlMatch?.[1] ||
-      (mimeType && mimeType.startsWith("image/") ? mimeType : "image/jpeg");
+      (mimeType &&
+      (mimeType.startsWith("image/") || mimeType === "application/pdf")
+        ? mimeType
+        : "image/jpeg");
 
     const cleanBase64 = imageBase64.includes(",")
       ? imageBase64.split(",")[1]
@@ -708,7 +715,10 @@ export async function handleExtractVolunteers(rawBody: unknown): Promise<Handler
     const dataUrlMatch = imageBase64.match(/^data:([^;]+);base64,/);
     const resolvedMimeType =
       dataUrlMatch?.[1] ||
-      (mimeType && mimeType.startsWith("image/") ? mimeType : "image/jpeg");
+      (mimeType &&
+      (mimeType.startsWith("image/") || mimeType === "application/pdf")
+        ? mimeType
+        : "image/jpeg");
 
     const cleanBase64 = imageBase64.includes(",")
       ? imageBase64.split(",")[1]
@@ -1002,6 +1012,82 @@ async function syncOfficialBirthdaysSeed(
   return true;
 }
 
+async function syncDecember2026ScheduleSeed(
+  db: SupabaseClient,
+  existingTemplateRow: {
+    default_noite?: string;
+    default_manha?: string;
+    group_overrides?: Record<string, string>;
+  } | null
+): Promise<boolean> {
+  const { data: existingDecRows, error: selectErr } = await db
+    .from("escala_entries")
+    .select("id, date, shift, group_id, volunteer_name")
+    .in("date", ["2026-12-06", "2026-12-13", "2026-12-20"]);
+  if (selectErr) {
+    throw selectErr;
+  }
+
+  const existingIds = new Set<string>();
+  const existingSignatures = new Set<string>();
+  for (const row of existingDecRows || []) {
+    if (row.id) existingIds.add(String(row.id));
+    const sig = `${String(row.date || "")}::${String(row.shift || "")}::${String(row.group_id || "")}::${normalizeNameKeyServer(String(row.volunteer_name || ""))}`;
+    existingSignatures.add(sig);
+  }
+
+  const nowIso = new Date().toISOString();
+  const rowsToInsert = DECEMBER_2026_SCHEDULE_ENTRIES.filter((entry) => {
+    if (existingIds.has(entry.id)) return false;
+    const sig = `${entry.date}::${entry.shift}::${entry.groupId}::${normalizeNameKeyServer(entry.volunteerName)}`;
+    return !existingSignatures.has(sig);
+  }).map((entry) => ({
+    id: entry.id,
+    date: entry.date,
+    shift: entry.shift,
+    group_id: entry.groupId,
+    volunteer_name: formatVolunteerNameServer(entry.volunteerName),
+    phone: entry.phone.trim(),
+    status: entry.status,
+    message_sent: entry.messageSent,
+    updated_at: nowIso,
+  }));
+
+  if (rowsToInsert.length > 0) {
+    const { error: upsertErr } = await db
+      .from("escala_entries")
+      .upsert(rowsToInsert, { onConflict: "id" });
+    if (upsertErr) {
+      throw upsertErr;
+    }
+  }
+
+  const prevOverrides =
+    existingTemplateRow?.group_overrides &&
+    typeof existingTemplateRow.group_overrides === "object"
+      ? existingTemplateRow.group_overrides
+      : {};
+
+  const { error: tplErr } = await db.from("escala_templates").upsert(
+    {
+      id: "default",
+      default_noite: existingTemplateRow?.default_noite || DEFAULT_TEMPLATE_FALLBACK,
+      default_manha: existingTemplateRow?.default_manha || DEFAULT_TEMPLATE_FALLBACK,
+      group_overrides: {
+        ...prevOverrides,
+        __catalog_version: prevOverrides.__catalog_version || OFFICIAL_CATALOG_VERSION,
+        __december_2026_seed_version: DECEMBER_2026_SEED_VERSION,
+      },
+      updated_at: nowIso,
+    },
+    { onConflict: "id" }
+  );
+  if (tplErr) {
+    throw tplErr;
+  }
+  return true;
+}
+
 export async function handleCloudStateGet(): Promise<HandlerResult> {
   try {
     const cfg = getSupabaseConfig();
@@ -1140,6 +1226,31 @@ export async function handleCloudStateGet(): Promise<HandlerResult> {
       }
     }
 
+    const postBirthdayOverridesObj =
+      currentTemplates?.group_overrides &&
+      typeof currentTemplates.group_overrides === "object"
+        ? (currentTemplates.group_overrides as Record<string, string>)
+        : {};
+    if (postBirthdayOverridesObj.__december_2026_seed_version !== DECEMBER_2026_SEED_VERSION) {
+      const decSeeded = await syncDecember2026ScheduleSeed(db, currentTemplates);
+      if (decSeeded) {
+        const [decEntriesRes, decTemplatesRes] = await Promise.all([
+          db
+            .from("escala_entries")
+            .select(
+              "id, date, shift, group_id, volunteer_name, phone, status, message_sent"
+            ),
+          db
+            .from("escala_templates")
+            .select("default_noite, default_manha, group_overrides")
+            .eq("id", "default")
+            .maybeSingle(),
+        ]);
+        currentEntries = decEntriesRes.data || currentEntries;
+        currentTemplates = decTemplatesRes.data || currentTemplates;
+      }
+    }
+
     return formatCloudStateResponse({
       entriesData: currentEntries,
       contactsData: currentContacts,
@@ -1218,6 +1329,7 @@ function formatCloudStateResponse(params: {
       : {};
   delete rawOverrides.__catalog_version;
   delete rawOverrides.__birthdays_seed_version;
+  delete rawOverrides.__december_2026_seed_version;
 
   const templates = params.templatesData
     ? {
@@ -1517,6 +1629,9 @@ export async function handleCloudStatePut(rawBody: unknown): Promise<HandlerResu
       const preservedBirthdayMarker = existingOverrides.__birthdays_seed_version
         ? { __birthdays_seed_version: existingOverrides.__birthdays_seed_version }
         : {};
+      const preservedDec2026Marker = existingOverrides.__december_2026_seed_version
+        ? { __december_2026_seed_version: existingOverrides.__december_2026_seed_version }
+        : {};
 
       const { error: tErr } = await db.from("escala_templates").upsert(
         {
@@ -1527,6 +1642,7 @@ export async function handleCloudStatePut(rawBody: unknown): Promise<HandlerResu
             ...(templates.groupOverrides || {}),
             __catalog_version: OFFICIAL_CATALOG_VERSION,
             ...preservedBirthdayMarker,
+            ...preservedDec2026Marker,
           },
           updated_at: nowIso,
         },
@@ -2026,6 +2142,9 @@ export async function handleCloudStatePost(rawBody: unknown): Promise<HandlerRes
         const preservedBirthdayMarker = existingOverrides.__birthdays_seed_version
           ? { __birthdays_seed_version: existingOverrides.__birthdays_seed_version }
           : {};
+        const preservedDec2026Marker = existingOverrides.__december_2026_seed_version
+          ? { __december_2026_seed_version: existingOverrides.__december_2026_seed_version }
+          : {};
 
         await db.from("escala_templates").upsert(
           {
@@ -2036,6 +2155,7 @@ export async function handleCloudStatePost(rawBody: unknown): Promise<HandlerRes
               ...(templates.groupOverrides || {}),
               __catalog_version: OFFICIAL_CATALOG_VERSION,
               ...preservedBirthdayMarker,
+              ...preservedDec2026Marker,
             },
             updated_at: nowIso,
           },

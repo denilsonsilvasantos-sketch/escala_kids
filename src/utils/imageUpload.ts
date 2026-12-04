@@ -20,6 +20,17 @@ export function readFileAsDataUrl(file: Blob): Promise<string> {
 export async function compressImageForUpload(
   file: File
 ): Promise<{ dataUrl: string; mimeType: string }> {
+  const isPdf =
+    file.type === "application/pdf" ||
+    file.name.toLowerCase().endsWith(".pdf");
+  if (isPdf) {
+    const dataUrl = await readFileAsDataUrl(file);
+    return {
+      dataUrl,
+      mimeType: "application/pdf",
+    };
+  }
+
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {

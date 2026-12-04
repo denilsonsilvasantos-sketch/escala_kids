@@ -3,6 +3,7 @@ import type {
   MessageTemplatesState,
   ScheduleEntry,
 } from "../types/schedule";
+import { DECEMBER_2026_SCHEDULE_ENTRIES } from "./december2026Schedule";
 
 export const SCHEDULE_GROUPS: GroupDefinition[] = [
   // MANHÃ
@@ -333,4 +334,5 @@ export const INITIAL_ENTRIES: ScheduleEntry[] = [
     messageSent: false,
   },
   ...EXTRA_IMAGE_ENTRIES_15_11,
+  ...DECEMBER_2026_SCHEDULE_ENTRIES,
 ];

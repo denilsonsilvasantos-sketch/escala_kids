@@ -15,6 +15,7 @@ import {
   INITIAL_ENTRIES,
   SCHEDULE_GROUPS,
 } from "./data/initialData";
+import { DECEMBER_2026_SCHEDULE_ENTRIES } from "./data/december2026Schedule";
 import { OFFICIAL_VOLUNTEERS } from "./data/officialVolunteers";
 import { OFFICIAL_VOLUNTEER_BIRTHDAYS } from "./data/officialBirthdays";
 import type {
@@ -61,6 +62,7 @@ const STORAGE_CONTACT_LINKS_KEY = "escala-kids:contact-links:v1";
 const STORAGE_PROFILES_KEY = "escala-kids:profiles:v1";
 const STORAGE_BIRTHDAYS_SEED_V1_KEY = "escala-kids:birthdays-seed:v1";
 const STORAGE_CLOUD_ENTRIES_SEEDED_KEY = "escala-kids:cloud-entries-seeded:v1";
+const STORAGE_DEC_2026_SEED_KEY = "escala-kids:seed-dez-2026:v1";
 
 function buildOfficialInitialContacts(): {
   book: Record<string, string>;
@@ -121,7 +123,7 @@ function normalizeEntry(raw: RawStoredEntry): ScheduleEntry {
 }
 
 function loadEntries(): ScheduleEntry[] {
-  const existing = loadJson<RawStoredEntry[]>(
+  let existing = loadJson<RawStoredEntry[]>(
     STORAGE_ENTRIES_KEY,
     INITIAL_ENTRIES
   ).map(normalizeEntry);
@@ -135,7 +137,27 @@ function loadEntries(): ScheduleEntry[] {
         (item) => !existingIds.has(item.id)
       );
       if (missingExtras.length > 0) {
-        return [...existing, ...missingExtras];
+        existing = [...existing, ...missingExtras];
+      }
+    }
+
+    const decSeeded = localStorage.getItem(STORAGE_DEC_2026_SEED_KEY);
+    if (!decSeeded) {
+      localStorage.setItem(STORAGE_DEC_2026_SEED_KEY, "1");
+      const existingIds = new Set(existing.map((e) => e.id));
+      const existingSignatures = new Set(
+        existing.map(
+          (e) =>
+            `${e.date}::${e.shift}::${e.groupId}::${normalizeNameKey(e.volunteerName)}`
+        )
+      );
+      const missingDecEntries = DECEMBER_2026_SCHEDULE_ENTRIES.filter((item) => {
+        if (existingIds.has(item.id)) return false;
+        const sig = `${item.date}::${item.shift}::${item.groupId}::${normalizeNameKey(item.volunteerName)}`;
+        return !existingSignatures.has(sig);
+      });
+      if (missingDecEntries.length > 0) {
+        existing = [...existing, ...missingDecEntries];
       }
     }
   } catch {

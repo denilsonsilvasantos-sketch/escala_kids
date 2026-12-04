@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent } from "react";
 import {
   Upload,
   Image as ImageIcon,
+  FileText,
   Loader2,
   CheckCircle2,
   AlertCircle,
@@ -46,6 +47,7 @@ export function ImageImporterView({
 }: ImageImporterViewProps) {
   const [imagePreview, setImagePreview] = useState<string>("");
   const [mimeType, setMimeType] = useState<string>("image/jpeg");
+  const [uploadedFileName, setUploadedFileName] = useState<string>("");
   const [targetSundayISO, setTargetSundayISO] =
     useState<string>(activeSundayISO);
   const [shift, setShift] = useState<ShiftType>("noite");
@@ -166,6 +168,7 @@ export function ImageImporterView({
       const prepared = await compressImageForUpload(file);
       setImagePreview(prepared.dataUrl);
       setMimeType(prepared.mimeType);
+      setUploadedFileName(file.name);
       setIsPreparingImage(false);
       await runExtraction(prepared.dataUrl, prepared.mimeType);
     } catch (err) {
@@ -189,6 +192,7 @@ export function ImageImporterView({
       const blob = await response.blob();
       const dataUrl = await readFileAsDataUrl(blob);
       setMimeType(blob.type || "image/png");
+      setUploadedFileName("escala-exemplo.png");
       setImagePreview(dataUrl);
     } catch {
       setErrorMsg("Não foi possível carregar a imagem de exemplo.");
@@ -245,16 +249,16 @@ export function ImageImporterView({
                 <>
                   <Upload className="w-6 h-6 text-zinc-400 mb-2" />
                   <span className="text-sm font-medium text-zinc-700">
-                    Clique para enviar foto ou print
+                    Clique para enviar foto, print ou PDF
                   </span>
                   <span className="text-xs text-zinc-500 mt-0.5">
-                    PNG, JPG ou foto da galeria/câmera
+                    PNG, JPG, foto da galeria ou arquivo PDF
                   </span>
                 </>
               )}
               <input
                 type="file"
-                accept="image/*"
+                accept="image/*,application/pdf,.pdf"
                 onChange={handleFileChange}
                 className="sr-only"
               />
@@ -273,12 +277,29 @@ export function ImageImporterView({
 
           {imagePreview && (
             <div className="border border-[#E8E6DF] rounded-xl overflow-hidden bg-[#FAF9F5]">
-              <img
-                src={imagePreview}
-                alt="Pré-visualização da tabela de escala"
-                referrerPolicy="no-referrer"
-                className="w-full max-h-56 object-contain"
-              />
+              {mimeType === "application/pdf" ||
+              imagePreview.startsWith("data:application/pdf") ? (
+                <div className="flex items-center gap-3 p-4 text-zinc-700">
+                  <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                    <FileText className="w-5 h-5 text-emerald-700" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-zinc-900 truncate">
+                      {uploadedFileName || "Escala em PDF"}
+                    </p>
+                    <p className="text-xs text-zinc-500">
+                      Arquivo PDF carregado para leitura da escala
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <img
+                  src={imagePreview}
+                  alt="Pré-visualização da tabela de escala"
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-56 object-contain"
+                />
+              )}
             </div>
           )}
 
