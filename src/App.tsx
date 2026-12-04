@@ -62,7 +62,7 @@ const STORAGE_CONTACT_LINKS_KEY = "escala-kids:contact-links:v1";
 const STORAGE_PROFILES_KEY = "escala-kids:profiles:v1";
 const STORAGE_BIRTHDAYS_SEED_V1_KEY = "escala-kids:birthdays-seed:v1";
 const STORAGE_CLOUD_ENTRIES_SEEDED_KEY = "escala-kids:cloud-entries-seeded:v1";
-const STORAGE_DEC_2026_SEED_KEY = "escala-kids:seed-dez-2026:v1";
+const STORAGE_DEC_2026_SEED_KEY = "escala-kids:seed-dez-2026:v2-clean";
 
 function buildOfficialInitialContacts(): {
   book: Record<string, string>;
@@ -144,6 +144,12 @@ function loadEntries(): ScheduleEntry[] {
     const decSeeded = localStorage.getItem(STORAGE_DEC_2026_SEED_KEY);
     if (!decSeeded) {
       localStorage.setItem(STORAGE_DEC_2026_SEED_KEY, "1");
+      const decDates = new Set(["2026-12-06", "2026-12-13", "2026-12-20"]);
+      existing = existing.map((e) =>
+        decDates.has(e.date)
+          ? { ...e, status: "pendente", messageSent: false }
+          : e
+      );
       const existingIds = new Set(existing.map((e) => e.id));
       const existingSignatures = new Set(
         existing.map(
@@ -799,14 +805,28 @@ export default function App() {
     });
   };
 
-  const handleMarkSent = (id: string) => {
+  const handleMarkSent = (id: string, sent = true) => {
     setEntries((prev) =>
-      prev.map((e) => (e.id === id ? { ...e, messageSent: true } : e))
+      prev.map((e) => (e.id === id ? { ...e, messageSent: sent } : e))
     );
     void postCloudAction({
       action: "update_entry",
       id,
-      patch: { messageSent: true },
+      patch: { messageSent: sent },
+    });
+  };
+
+  const handleResetDateStatuses = (dateISO: string) => {
+    setEntries((prev) =>
+      prev.map((e) =>
+        e.date === dateISO
+          ? { ...e, status: "pendente", messageSent: false }
+          : e
+      )
+    );
+    void postCloudAction({
+      action: "reset_date_statuses",
+      date: dateISO,
     });
   };
 
@@ -1775,6 +1795,7 @@ export default function App() {
             onClearSelection={handleClearSelection}
             onUpdateStatus={handleUpdateStatus}
             onMarkSent={handleMarkSent}
+            onResetDateStatuses={handleResetDateStatuses}
             onUpdatePhone={handleUpdatePhone}
             onUpdateName={handleUpdateName}
             onCommitName={handleCommitName}

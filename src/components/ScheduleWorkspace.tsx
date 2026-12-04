@@ -22,6 +22,7 @@ import {
   FileText,
   Eye,
   FlaskConical,
+  RotateCcw,
 } from "lucide-react";
 import type {
   ContactLink,
@@ -65,7 +66,8 @@ interface ScheduleWorkspaceProps {
   onSelectMany: (ids: string[]) => void;
   onClearSelection: () => void;
   onUpdateStatus: (id: string, status: VolunteerStatus) => void;
-  onMarkSent: (id: string) => void;
+  onMarkSent: (id: string, sent?: boolean) => void;
+  onResetDateStatuses?: (dateISO: string) => void;
   onUpdatePhone: (id: string, phone: string) => void;
   onUpdateName: (id: string, name: string) => void;
   onDeleteEntry: (id: string) => void;
@@ -120,6 +122,7 @@ export function ScheduleWorkspace({
   onClearSelection,
   onUpdateStatus,
   onMarkSent,
+  onResetDateStatuses,
   onUpdatePhone,
   onUpdateName,
   onDeleteEntry,
@@ -150,7 +153,12 @@ export function ScheduleWorkspace({
   } | null>(null);
   const [replacingEntryId, setReplacingEntryId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmingResetDate, setConfirmingResetDate] = useState(false);
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    setConfirmingResetDate(false);
+  }, [sundayISO]);
 
   useEffect(() => {
     const timer = setInterval(() => setNowTick(new Date()), 30000);
@@ -642,8 +650,18 @@ export function ScheduleWorkspace({
                                       Não poderá servir
                                     </span>
                                   ) : entry.messageSent ? (
-                                    <span className="text-[11.5px] font-medium text-sky-700 truncate">
-                                      Enviada · aguardando
+                                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                                      <span className="text-[11.5px] font-medium text-sky-700 truncate">
+                                        Enviada · aguardando
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => onMarkSent(entry.id, false)}
+                                        title="Voltar para Não enviada"
+                                        className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 underline decoration-zinc-300 cursor-pointer shrink-0"
+                                      >
+                                        Desmarcar
+                                      </button>
                                     </span>
                                   ) : (
                                     <span className="text-[11.5px] text-zinc-400 truncate">
@@ -1079,6 +1097,45 @@ export function ScheduleWorkspace({
                 </button>
               </>
             )}
+            {onResetDateStatuses &&
+              (stats.enviados > 0 ||
+                stats.confirmados > 0 ||
+                stats.recusados > 0) && (
+                confirmingResetDate ? (
+                  <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1">
+                    <span className="text-[11px] font-medium text-red-900">
+                      Zerar {dateDDMM}?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetDateStatuses(sundayISO);
+                        setConfirmingResetDate(false);
+                      }}
+                      className="px-2 py-0.5 text-[11px] font-semibold bg-red-600 text-white hover:bg-red-700 rounded cursor-pointer"
+                    >
+                      Confirmar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingResetDate(false)}
+                      className="px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingResetDate(true)}
+                    title={`Zerar confirmações e envios apenas de ${dateDDMM}`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-600 hover:text-red-700 bg-white border border-[#E5E3DB] hover:border-red-200 hover:bg-red-50/60 rounded-lg whitespace-nowrap transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Zerar status ({dateDDMM})</span>
+                  </button>
+                )
+              )}
           </div>
         </div>
       </div>

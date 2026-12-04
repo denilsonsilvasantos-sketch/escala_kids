@@ -1037,6 +1037,21 @@ async function syncDecember2026ScheduleSeed(
   }
 
   const nowIso = new Date().toISOString();
+
+  if (existingDecRows && existingDecRows.length > 0) {
+    const { error: resetErr } = await db
+      .from("escala_entries")
+      .update({
+        status: "pendente",
+        message_sent: false,
+        updated_at: nowIso,
+      })
+      .in("date", ["2026-12-06", "2026-12-13", "2026-12-20"]);
+    if (resetErr) {
+      throw resetErr;
+    }
+  }
+
   const rowsToInsert = DECEMBER_2026_SCHEDULE_ENTRIES.filter((entry) => {
     if (existingIds.has(entry.id)) return false;
     const sig = `${entry.date}::${entry.shift}::${entry.groupId}::${normalizeNameKeyServer(entry.volunteerName)}`;
@@ -2065,6 +2080,18 @@ export async function handleCloudStatePost(rawBody: unknown): Promise<HandlerRes
       const id = String(body.id || "");
       if (id) {
         await db.from("escala_entries").delete().eq("id", id);
+      }
+    } else if (action === "reset_date_statuses") {
+      const targetDate = typeof body.date === "string" ? body.date.trim() : "";
+      if (targetDate) {
+        await db
+          .from("escala_entries")
+          .update({
+            status: "pendente",
+            message_sent: false,
+            updated_at: nowIso,
+          })
+          .eq("date", targetDate);
       }
     } else if (action === "add_entries") {
       const replaceDate = typeof body.replaceDate === "string" ? body.replaceDate : "";

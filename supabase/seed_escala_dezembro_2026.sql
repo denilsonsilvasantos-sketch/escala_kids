@@ -1,4 +1,5 @@
 -- Escala de Dezembro de 2026 (06/12, 13/12 e 20/12 — Manhã e Noite)
+-- Garante que todas as escalações de dezembro iniciem como pendentes e não enviadas.
 -- Pode ser executado com segurança no Supabase SQL Editor (idempotente).
 
 insert into public.escala_entries (
@@ -135,4 +136,13 @@ insert into public.escala_entries (
   ('dez26-20-noite-seguranca-122', '2026-12-20', 'noite', 'noite-seguranca', 'Nivaldo Cruz', '47996388027', 'pendente', false),
   ('dez26-20-noite-pastores-123', '2026-12-20', 'noite', 'noite-pastores', 'Odivaldo e Nice', '47984355812', 'pendente', false),
   ('dez26-20-noite-coordenador-124', '2026-12-20', 'noite', 'noite-coordenador', 'Denilson e Vivi', '19988021057', 'pendente', false)
-on conflict (id) do nothing;
+on conflict (id) do update set
+  status = 'pendente',
+  message_sent = false,
+  updated_at = now();
+
+update public.escala_entries
+set status = 'pendente',
+    message_sent = false,
+    updated_at = now()
+where date in ('2026-12-06', '2026-12-13', '2026-12-20');

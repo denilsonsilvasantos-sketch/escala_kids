@@ -49,6 +49,13 @@ export function BatchQueueModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    setCurrentIndex(0);
+    setProcessedIds({});
+    setCopiedId(null);
+  }, [isOpen, sundayISO]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };

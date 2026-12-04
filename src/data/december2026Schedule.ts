@@ -1,6 +1,6 @@
 import type { ScheduleEntry, ShiftType } from "../types/schedule";
 
-export const DECEMBER_2026_SEED_VERSION = "2026-12-schedule-v1";
+export const DECEMBER_2026_SEED_VERSION = "2026-12-schedule-v2-clean";
 
 interface SeedRow {
   date: "2026-12-06" | "2026-12-13" | "2026-12-20";
