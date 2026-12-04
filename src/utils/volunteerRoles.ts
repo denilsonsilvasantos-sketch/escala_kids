@@ -340,6 +340,8 @@ export function getBirthdayStatus(
   hasBirthday: boolean;
   isToday: boolean;
   isCurrentMonth: boolean;
+  hasPassedThisMonth: boolean;
+  daysSincePassed: number;
   daysUntil: number;
   ddmm: string;
 } {
@@ -348,6 +350,8 @@ export function getBirthdayStatus(
       hasBirthday: false,
       isToday: false,
       isCurrentMonth: false,
+      hasPassedThisMonth: false,
+      daysSincePassed: 0,
       daysUntil: 999,
       ddmm: "",
     };
@@ -357,6 +361,8 @@ export function getBirthdayStatus(
   const todayDay = now.getDate();
   const isToday = birthDay === todayDay && birthMonth === todayMonth;
   const isCurrentMonth = birthMonth === todayMonth;
+  const hasPassedThisMonth = isCurrentMonth && birthDay < todayDay;
+  const daysSincePassed = hasPassedThisMonth ? todayDay - birthDay : 0;
 
   const todayMidnight = new Date(
     now.getFullYear(),
@@ -381,6 +387,8 @@ export function getBirthdayStatus(
     hasBirthday: true,
     isToday,
     isCurrentMonth,
+    hasPassedThisMonth,
+    daysSincePassed,
     daysUntil,
     ddmm: formatBirthdayDDMM(birthDay, birthMonth),
   };

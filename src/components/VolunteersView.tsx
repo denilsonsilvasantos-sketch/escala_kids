@@ -216,12 +216,41 @@ export function VolunteersView({
       });
   }, [peopleList, volunteerProfiles, nowDate]);
 
-  const monthOrTodayBirthdays = useMemo(
+  const monthOrTodayBirthdays = useMemo(() => {
+    const getGroupRank = (item: (typeof birthdayEntries)[number]) => {
+      if (item.status.isToday) return 0;
+      if (!item.status.hasPassedThisMonth) return 1;
+      const alreadySent = item.profile.birthdaySentYear === currentYear;
+      return alreadySent ? 3 : 2;
+    };
+
+    return birthdayEntries
+      .filter((item) => item.status.isToday || item.status.isCurrentMonth)
+      .sort((a, b) => {
+        const rankA = getGroupRank(a);
+        const rankB = getGroupRank(b);
+        if (rankA !== rankB) return rankA - rankB;
+        if (rankA === 1 && a.status.daysUntil !== b.status.daysUntil) {
+          return a.status.daysUntil - b.status.daysUntil;
+        }
+        if (
+          (rankA === 2 || rankA === 3) &&
+          a.status.daysSincePassed !== b.status.daysSincePassed
+        ) {
+          return a.status.daysSincePassed - b.status.daysSincePassed;
+        }
+        return a.person.displayName.localeCompare(b.person.displayName, "pt-BR");
+      });
+  }, [birthdayEntries, currentYear]);
+
+  const overdueBirthdayCount = useMemo(
     () =>
-      birthdayEntries.filter(
-        (item) => item.status.isToday || item.status.isCurrentMonth
-      ),
-    [birthdayEntries]
+      monthOrTodayBirthdays.filter(
+        (item) =>
+          item.status.hasPassedThisMonth &&
+          item.profile.birthdaySentYear !== currentYear
+      ).length,
+    [monthOrTodayBirthdays, currentYear]
   );
 
   const stats = useMemo(() => {
@@ -806,7 +835,7 @@ export function VolunteersView({
           {monthOrTodayBirthdays.length > 0 && (
             <div className="bg-white border border-[#E8E6DF] rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
               <div className="px-4 sm:px-5 py-3.5 border-b border-[#EFECE4] bg-[#FAF9F5] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <Cake className="w-4 h-4 text-emerald-700 shrink-0" />
                   <h2 className="font-display text-sm font-bold text-zinc-950">
                     Aniversariantes de {currentMonthName}
@@ -818,13 +847,23 @@ export function VolunteersView({
                     {monthOrTodayBirthdays.length}{" "}
                     {monthOrTodayBirthdays.length === 1 ? "pessoa" : "pessoas"}
                   </span>
+                  {overdueBirthdayCount > 0 && (
+                    <>
+                      <span className="text-zinc-300 text-xs" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="text-xs font-semibold text-red-700">
+                        {overdueBirthdayCount} sem felicitação
+                      </span>
+                    </>
+                  )}
                 </div>
                 <span className="text-[11px] text-zinc-500">
                   Mensagem editável na aba Modelos
                 </span>
               </div>
 
-              <div className="divide-y divide-[#EFECE4] max-h-72 overflow-y-auto">
+              <div className="divide-y divide-[#EFECE4] max-h-80 overflow-y-auto">
                 {monthOrTodayBirthdays.map(({ person, profile, status }) => {
                   const message = renderBirthdayMessage(
                     birthdayTemplate,
@@ -834,38 +873,86 @@ export function VolunteersView({
                   const hasPhone = person.phone.trim().length > 0;
                   const alreadySentThisYear =
                     profile.birthdaySentYear === currentYear;
+                  const isOverdueUncongratulated =
+                    status.hasPassedThisMonth && !alreadySentThisYear;
 
                   return (
                     <div
                       key={`bday-${person.primaryKey}`}
                       className={`px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                        status.isToday ? "bg-emerald-50/45" : ""
+                        status.isToday
+                          ? "bg-emerald-50/45"
+                          : isOverdueUncongratulated
+                            ? "bg-red-50/75 border-l-[3px] border-l-red-500"
+                            : ""
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm font-semibold text-zinc-950 truncate">
+                        <div
+                          className={`text-sm font-semibold truncate ${
+                            isOverdueUncongratulated
+                              ? "text-red-950"
+                              : "text-zinc-950"
+                          }`}
+                        >
                           {person.displayName}
                         </div>
-                        <div className="text-xs text-zinc-500 mt-0.5 flex flex-wrap items-center gap-x-1.5">
-                          <span className="font-mono-tabular font-semibold text-zinc-800">
+                        <div
+                          className={`text-xs mt-0.5 flex flex-wrap items-center gap-x-1.5 ${
+                            isOverdueUncongratulated
+                              ? "text-red-700"
+                              : "text-zinc-500"
+                          }`}
+                        >
+                          <span
+                            className={`font-mono-tabular font-semibold ${
+                              isOverdueUncongratulated
+                                ? "text-red-700"
+                                : "text-zinc-800"
+                            }`}
+                          >
                             {status.ddmm}
                           </span>
-                          <span className="text-zinc-300" aria-hidden="true">
+                          <span
+                            className={
+                              isOverdueUncongratulated
+                                ? "text-red-300"
+                                : "text-zinc-300"
+                            }
+                            aria-hidden="true"
+                          >
                             ·
                           </span>
                           {status.isToday ? (
                             <span className="font-semibold text-emerald-700">
                               Aniversário hoje!
                             </span>
-                          ) : status.daysUntil <= 31 ? (
+                          ) : isOverdueUncongratulated ? (
+                            <span className="font-semibold text-red-700">
+                              {status.daysSincePassed === 1
+                                ? "Passou ontem · Sem felicitação"
+                                : `Passou há ${status.daysSincePassed} dias · Sem felicitação`}
+                            </span>
+                          ) : status.hasPassedThisMonth ? (
+                            <span className="text-emerald-700 font-medium">
+                              {status.daysSincePassed === 1
+                                ? "Passou ontem · Parabenizado"
+                                : `Passou há ${status.daysSincePassed} dias · Parabenizado`}
+                            </span>
+                          ) : (
                             <span>
                               Em {status.daysUntil}{" "}
                               {status.daysUntil === 1 ? "dia" : "dias"}
                             </span>
-                          ) : (
-                            <span>Neste mês</span>
                           )}
-                          <span className="text-zinc-300" aria-hidden="true">
+                          <span
+                            className={
+                              isOverdueUncongratulated
+                                ? "text-red-300"
+                                : "text-zinc-300"
+                            }
+                            aria-hidden="true"
+                          >
                             ·
                           </span>
                           <span className="font-mono-tabular">
@@ -893,7 +980,9 @@ export function VolunteersView({
                           className={`h-8 inline-flex items-center gap-1 px-2.5 text-xs font-medium rounded-lg border whitespace-nowrap transition-colors cursor-pointer ${
                             alreadySentThisYear
                               ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                              : "bg-white border-[#E5E3DB] text-zinc-600 hover:bg-[#FAF9F5]"
+                              : isOverdueUncongratulated
+                                ? "bg-white border-red-200 text-red-700 hover:bg-red-100/60"
+                                : "bg-white border-[#E5E3DB] text-zinc-600 hover:bg-[#FAF9F5]"
                           }`}
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -913,7 +1002,11 @@ export function VolunteersView({
                             )
                           }
                           title="Copiar mensagem de parabéns"
-                          className="h-8 w-8 inline-flex items-center justify-center text-zinc-600 border border-[#E5E3DB] bg-white hover:bg-[#FAF9F5] rounded-lg transition-colors cursor-pointer"
+                          className={`h-8 w-8 inline-flex items-center justify-center border bg-white rounded-lg transition-colors cursor-pointer ${
+                            isOverdueUncongratulated
+                              ? "text-red-700 border-red-200 hover:bg-red-100/60"
+                              : "text-zinc-600 border-[#E5E3DB] hover:bg-[#FAF9F5]"
+                          }`}
                         >
                           {copiedBirthdayKey === person.primaryKey ? (
                             <Check className="w-3.5 h-3.5 text-emerald-700" />
@@ -930,7 +1023,11 @@ export function VolunteersView({
                             onClick={() =>
                               onMarkBirthdaySent(person.primaryKey, currentYear)
                             }
-                            className="h-8 inline-flex items-center gap-1.5 px-3 text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 rounded-lg whitespace-nowrap shrink-0 transition-colors"
+                            className={`h-8 inline-flex items-center gap-1.5 px-3 text-xs font-medium text-white rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                              isOverdueUncongratulated
+                                ? "bg-red-600 hover:bg-red-700"
+                                : "bg-emerald-700 hover:bg-emerald-800"
+                            }`}
                           >
                             <span>Enviar parabéns</span>
                             <ExternalLink className="w-3.5 h-3.5" />
@@ -939,7 +1036,11 @@ export function VolunteersView({
                           <button
                             type="button"
                             onClick={() => setProfileEditingKey(person.primaryKey)}
-                            className="h-8 inline-flex items-center gap-1 px-2.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                            className={`h-8 inline-flex items-center gap-1 px-2.5 text-xs font-medium rounded-lg border whitespace-nowrap shrink-0 cursor-pointer ${
+                              isOverdueUncongratulated
+                                ? "text-red-800 bg-red-100 border-red-300"
+                                : "text-amber-800 bg-amber-50 border-amber-200"
+                            }`}
                           >
                             <span>Sem número</span>
                           </button>
@@ -1212,11 +1313,19 @@ export function VolunteersView({
                                   className={`font-mono-tabular ${
                                     bdayStatus.isToday
                                       ? "font-semibold text-emerald-700"
-                                      : "text-zinc-700"
+                                      : bdayStatus.hasPassedThisMonth &&
+                                          profile.birthdaySentYear !== currentYear
+                                        ? "font-semibold text-red-700"
+                                        : "text-zinc-700"
                                   }`}
                                 >
                                   Aniv. {bdayStr}
-                                  {bdayStatus.isToday ? " (Hoje!)" : ""}
+                                  {bdayStatus.isToday
+                                    ? " (Hoje!)"
+                                    : bdayStatus.hasPassedThisMonth &&
+                                        profile.birthdaySentYear !== currentYear
+                                      ? " (Sem felicitação)"
+                                      : ""}
                                 </span>
                               </>
                             )}
