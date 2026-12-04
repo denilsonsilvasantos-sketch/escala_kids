@@ -83,7 +83,7 @@ export function ImageImporterView({
     setAppliedSuccess(false);
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 45000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 65000);
 
     try {
       const response = await fetch("/api/parse-schedule", {
@@ -376,7 +376,18 @@ export function ImageImporterView({
           {errorMsg && (
             <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+              <div className="flex-1 min-w-0 space-y-2">
+                <p className="leading-relaxed">{errorMsg}</p>
+                {imagePreview && !isLoading && (
+                  <button
+                    type="button"
+                    onClick={() => handleExtract()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-red-700 text-white hover:bg-red-800 rounded-md transition-colors cursor-pointer"
+                  >
+                    Tentar novamente
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

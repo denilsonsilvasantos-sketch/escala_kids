@@ -340,6 +340,203 @@ export interface HandlerResult {
   body: Record<string, unknown>;
 }
 
+const MONTH_ABBR_PT = [
+  "jan",
+  "fev",
+  "mar",
+  "abr",
+  "mai",
+  "jun",
+  "jul",
+  "ago",
+  "set",
+  "out",
+  "nov",
+  "dez",
+];
+
+function buildMonthAltDateHint(dateLabel: string): string {
+  const m = dateLabel.trim().match(/^0?(\d{1,2})\/0?(\d{1,2})$/);
+  if (!m) return dateLabel;
+  const day = m[1];
+  const monthIdx = Number(m[2]) - 1;
+  const abbr = MONTH_ABBR_PT[monthIdx];
+  if (!abbr) return dateLabel;
+  return `${day}/${abbr}`;
+}
+
+function getUpstreamErrorDetails(err: unknown): {
+  code?: number;
+  statusText?: string;
+  message: string;
+} {
+  const rawMessage = err instanceof Error ? err.message : String(err || "");
+  let code: number | undefined =
+    typeof (err as { status?: unknown })?.status === "number"
+      ? (err as { status: number }).status
+      : undefined;
+  let statusText: string | undefined;
+  let message = rawMessage;
+
+  const jsonStart = rawMessage.indexOf("{");
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(rawMessage.slice(jsonStart)) as {
+        error?: { code?: number; status?: string; message?: string };
+      };
+      if (parsed?.error) {
+        if (typeof parsed.error.code === "number") code = parsed.error.code;
+        if (typeof parsed.error.status === "string") statusText = parsed.error.status;
+        if (typeof parsed.error.message === "string") message = parsed.error.message;
+      }
+    } catch {
+      // Ignore non-JSON error fragments
+    }
+  }
+
+  return { code, statusText, message };
+}
+
+function isRetryableGeminiError(err: unknown): boolean {
+  const { code, statusText, message } = getUpstreamErrorDetails(err);
+  const combined = `${statusText || ""} ${message}`.toLowerCase();
+  if (code === 503 || code === 429 || code === 500 || code === 502 || code === 504 || code === 404) {
+    return true;
+  }
+  return (
+    combined.includes("unavailable") ||
+    combined.includes("high demand") ||
+    combined.includes("overloaded") ||
+    combined.includes("resource_exhausted") ||
+    combined.includes("rate limit") ||
+    combined.includes("try again later") ||
+    combined.includes("not_found") ||
+    combined.includes("econnreset") ||
+    combined.includes("etimedout") ||
+    combined.includes("fetch failed")
+  );
+}
+
+function formatGeminiErrorResponse(
+  err: unknown,
+  actionDescription: string
+): { status: number; message: string } {
+  const { code, statusText, message } = getUpstreamErrorDetails(err);
+  const combined = `${statusText || ""} ${message}`.toLowerCase();
+
+  if (
+    code === 503 ||
+    combined.includes("unavailable") ||
+    combined.includes("high demand") ||
+    combined.includes("overloaded")
+  ) {
+    return {
+      status: 503,
+      message:
+        "O servidor de leitura de imagem está com alta demanda temporária no momento. Aguarde alguns segundos e clique em tentar novamente.",
+    };
+  }
+
+  if (code === 429 || combined.includes("resource_exhausted")) {
+    return {
+      status: 429,
+      message:
+        "Limite temporário de leituras atingido. Aguarde alguns segundos e tente novamente.",
+    };
+  }
+
+  if (
+    code === 401 ||
+    code === 403 ||
+    combined.includes("permission_denied") ||
+    combined.includes("api_key_invalid") ||
+    combined.includes("api key not valid")
+  ) {
+    return {
+      status: 502,
+      message:
+        "Chave da API Gemini inválida ou sem permissão no servidor. Verifique a configuração em Settings > Secrets.",
+    };
+  }
+
+  return {
+    status: 500,
+    message: `Não foi possível ${actionDescription}: ${message || "erro inesperado ao processar a imagem."}`,
+  };
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateVisionJsonWithFallback(
+  ai: GoogleGenAI,
+  params: {
+    mimeType: string;
+    base64Data: string;
+    prompt: string;
+    responseSchema: Record<string, unknown>;
+  }
+) {
+  const attempts: Array<{
+    model: string;
+    useLowThinking: boolean;
+    delayMs: number;
+  }> = [
+    { model: "gemini-4-hydrogen", useLowThinking: true, delayMs: 0 },
+    { model: "gemini-4-hydrogen", useLowThinking: true, delayMs: 850 },
+    { model: "gemini-3.1-flash-lite", useLowThinking: false, delayMs: 500 },
+    { model: "gemini-3.1-flash-lite", useLowThinking: false, delayMs: 1100 },
+  ];
+
+  let lastError: unknown;
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    if (attempt.delayMs > 0) {
+      await sleepMs(attempt.delayMs);
+    }
+    try {
+      const config: Record<string, unknown> = {
+        responseMimeType: "application/json",
+        responseSchema: params.responseSchema,
+      };
+      if (attempt.useLowThinking) {
+        config.thinkingConfig = {
+          thinkingLevel: ThinkingLevel.LOW,
+        };
+      }
+      return await ai.models.generateContent({
+        model: attempt.model,
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: params.mimeType,
+                data: params.base64Data,
+              },
+            },
+            { text: params.prompt },
+          ],
+        },
+        config,
+      });
+    } catch (err) {
+      lastError = err;
+      const isLast = i === attempts.length - 1;
+      if (!isLast && isRetryableGeminiError(err)) {
+        console.warn(
+          `[Gemini] Tentativa ${i + 1} (${attempt.model}) falhou temporariamente, tentando novamente...`,
+          getUpstreamErrorDetails(err).message
+        );
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError;
+}
+
 export async function handleParseSchedule(rawBody: unknown): Promise<HandlerResult> {
   try {
     const { imageBase64, mimeType, targetDateLabel, shift } = (rawBody || {}) as {
@@ -369,7 +566,7 @@ export async function handleParseSchedule(rawBody: unknown): Promise<HandlerResu
       targetShift === "manha" ? GROUP_IDS_MANHA : GROUP_IDS_NOITE;
 
     const dateInstruction = targetDateLabel
-      ? `Foque exclusivamente na coluna correspondente à data "${targetDateLabel}" (ou formato equivalente como "${targetDateLabel.replace("/11", "/nov")}").`
+      ? `Foque exclusivamente na coluna correspondente à data "${targetDateLabel}" (ou formato equivalente como "${buildMonthAltDateHint(targetDateLabel)}").`
       : "Escolha a primeira coluna de data encontrada ou a mais próxima.";
 
     const prompt = `Você é um extrator preciso de escalas do Ministério Infantil (MEVAM Kids).
@@ -391,7 +588,7 @@ Regras importantes:
 8. Para "COORDENAÇÃO" / "Coordenador(a)", use "${targetShift}-coordenador".
 9. Ignore linhas que não estão nos groupIds permitidos.
 10. Se uma célula estiver vazia, não invente nomes; apenas omita ou não adicione item.
-11. Também liste todas as colunas de datas visíveis no cabeçalho da tabela (ex: ["1/nov", "8/nov", "15/nov", "22/nov", "29/nov"]).`;
+11. Também liste todas as colunas de datas visíveis no cabeçalho da tabela (ex: ["6/dez", "13/dez", "20/dez", "27/dez"]).`;
 
     const dataUrlMatch = imageBase64.match(/^data:([^;]+);base64,/);
     const resolvedMimeType =
@@ -402,56 +599,41 @@ Regras importantes:
       ? imageBase64.split(",")[1]
       : imageBase64;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: resolvedMimeType,
-              data: cleanBase64,
-            },
+    const response = await generateVisionJsonWithFallback(ai, {
+      mimeType: resolvedMimeType,
+      base64Data: cleanBase64,
+      prompt,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          detectedDateColumns: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: "Cabeçalhos de datas encontrados na tabela.",
           },
-          { text: prompt },
-        ],
-      },
-      config: {
-        thinkingConfig: {
-          thinkingLevel: ThinkingLevel.LOW,
-        },
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            detectedDateColumns: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Cabeçalhos de datas encontrados na tabela.",
-            },
-            extractedDateUsed: {
-              type: Type.STRING,
-              description: "A coluna de data que foi extraída.",
-            },
-            assignments: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  groupId: {
-                    type: Type.STRING,
-                    description: "Um dos groupIds permitidos.",
-                  },
-                  volunteerName: {
-                    type: Type.STRING,
-                    description: "Nome do voluntário exatamente como aparece na imagem.",
-                  },
+          extractedDateUsed: {
+            type: Type.STRING,
+            description: "A coluna de data que foi extraída.",
+          },
+          assignments: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                groupId: {
+                  type: Type.STRING,
+                  description: "Um dos groupIds permitidos.",
                 },
-                required: ["groupId", "volunteerName"],
+                volunteerName: {
+                  type: Type.STRING,
+                  description: "Nome do voluntário exatamente como aparece na imagem.",
+                },
               },
+              required: ["groupId", "volunteerName"],
             },
           },
-          required: ["detectedDateColumns", "extractedDateUsed", "assignments"],
         },
+        required: ["detectedDateColumns", "extractedDateUsed", "assignments"],
       },
     });
 
@@ -486,12 +668,14 @@ Regras importantes:
     };
   } catch (err) {
     console.error("Erro ao ler imagem da escala:", err);
-    const message =
-      err instanceof Error ? err.message : "Erro ao processar a imagem.";
+    const formatted = formatGeminiErrorResponse(
+      err,
+      "interpretar a imagem da escala"
+    );
     return {
-      status: 500,
+      status: formatted.status,
       body: {
-        error: `Não foi possível interpretar a imagem da escala: ${message}`,
+        error: formatted.message,
       },
     };
   }
@@ -541,47 +725,32 @@ Regras importantes:
 4. Mantenha duplas escritas juntas com "e" (como "Pr. William e Liara" ou "Odivaldo e Nice") exatamente como aparecem na célula.
 5. Preserve a grafia exata e acentuação de cada nome encontrado na imagem.`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: resolvedMimeType,
-              data: cleanBase64,
-            },
-          },
-          { text: prompt },
-        ],
-      },
-      config: {
-        thinkingConfig: {
-          thinkingLevel: ThinkingLevel.LOW,
-        },
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            volunteers: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  name: {
-                    type: Type.STRING,
-                    description: "Nome do voluntário exatamente como aparece na imagem.",
-                  },
-                  role: {
-                    type: Type.STRING,
-                    description: "Função, turma ou contexto em que esse nome aparece na imagem.",
-                  },
+    const response = await generateVisionJsonWithFallback(ai, {
+      mimeType: resolvedMimeType,
+      base64Data: cleanBase64,
+      prompt,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          volunteers: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                name: {
+                  type: Type.STRING,
+                  description: "Nome do voluntário exatamente como aparece na imagem.",
                 },
-                required: ["name", "role"],
+                role: {
+                  type: Type.STRING,
+                  description: "Função, turma ou contexto em que esse nome aparece na imagem.",
+                },
               },
+              required: ["name", "role"],
             },
           },
-          required: ["volunteers"],
         },
+        required: ["volunteers"],
       },
     });
 
@@ -612,12 +781,14 @@ Regras importantes:
     };
   } catch (err) {
     console.error("Erro ao extrair lista de voluntários:", err);
-    const message =
-      err instanceof Error ? err.message : "Erro ao processar a imagem.";
+    const formatted = formatGeminiErrorResponse(
+      err,
+      "extrair os voluntários da imagem"
+    );
     return {
-      status: 500,
+      status: formatted.status,
       body: {
-        error: `Não foi possível extrair os voluntários da imagem: ${message}`,
+        error: formatted.message,
       },
     };
   }

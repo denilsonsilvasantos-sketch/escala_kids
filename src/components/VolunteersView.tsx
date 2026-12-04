@@ -132,6 +132,7 @@ export function VolunteersView({
   >([]);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
   const resultsRef = useRef<HTMLDivElement | null>(null);
+  const lastExtractImageRef = useRef<{ dataUrl: string; mimeType: string } | null>(null);
 
   const directory = useMemo(
     () =>
@@ -358,6 +359,85 @@ export function VolunteersView({
     setNewPhone("");
   };
 
+  const runVolunteerExtraction = async (dataUrl: string, mimeType: string) => {
+    setExtractError(null);
+    setImportFeedback(null);
+    setExtractedItems([]);
+    setIsExtracting(true);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 65000);
+
+    try {
+      const res = await fetch("/api/extract-volunteers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          mimeType,
+        }),
+      });
+      const rawText = await res.text();
+      let data: {
+        error?: string;
+        volunteers?: ExtractedVolunteerOccurrence[];
+      } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        if (res.status === 404) {
+          throw new Error(
+            "O servidor da rota /api/extract-volunteers não foi encontrado (404). Se estiver no link compartilhado/publicado, atualize a publicação; se estiver no editor, recarregue a página."
+          );
+        }
+        if (res.status === 413) {
+          throw new Error(
+            "A imagem enviada ficou muito grande. Tente recortar ou aproximar apenas a tabela."
+          );
+        }
+        throw new Error(
+          "O servidor retornou uma resposta inesperada. Recarregue a página e tente novamente."
+        );
+      }
+      if (!res.ok) {
+        throw new Error(
+          data.error ||
+            (res.status === 404
+              ? "Rota /api/extract-volunteers não encontrada (404). Recarregue ou republicar o app."
+              : "Erro ao ler imagem.")
+        );
+      }
+      const list = Array.isArray(data.volunteers) ? data.volunteers : [];
+      if (list.length === 0) {
+        setExtractError("Nenhum nome de voluntário foi identificado nesta imagem.");
+      } else {
+        setExtractedItems(
+          list.map((v) => ({
+            ...v,
+            name: formatVolunteerName(v.name),
+            selected: true,
+          }))
+        );
+        window.setTimeout(() => {
+          resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 100);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setExtractError("A leitura demorou mais que o esperado. Tente novamente.");
+      } else {
+        setExtractError(
+          err instanceof Error
+            ? err.message
+            : "Não foi possível extrair os voluntários da imagem."
+        );
+      }
+    } finally {
+      window.clearTimeout(timeoutId);
+      setIsExtracting(false);
+    }
+  };
+
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -370,83 +450,21 @@ export function VolunteersView({
 
     try {
       const prepared = await compressImageForUpload(file);
+      lastExtractImageRef.current = {
+        dataUrl: prepared.dataUrl,
+        mimeType: prepared.mimeType,
+      };
       setImagePreview(prepared.dataUrl);
       setIsPreparingImage(false);
-
-      setIsExtracting(true);
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 45000);
-      try {
-        const res = await fetch("/api/extract-volunteers", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            imageBase64: prepared.dataUrl,
-            mimeType: prepared.mimeType,
-          }),
-        });
-        const rawText = await res.text();
-        let data: {
-          error?: string;
-          volunteers?: ExtractedVolunteerOccurrence[];
-        } = {};
-        try {
-          data = rawText ? JSON.parse(rawText) : {};
-        } catch {
-          if (res.status === 404) {
-            throw new Error(
-              "O servidor da rota /api/extract-volunteers não foi encontrado (404). Se estiver no link compartilhado/publicado, atualize a publicação; se estiver no editor, recarregue a página."
-            );
-          }
-          if (res.status === 413) {
-            throw new Error(
-              "A imagem enviada ficou muito grande. Tente recortar ou aproximar apenas a tabela."
-            );
-          }
-          throw new Error(
-            "O servidor retornou uma resposta inesperada. Recarregue a página e tente novamente."
-          );
-        }
-        if (!res.ok) {
-          throw new Error(
-            data.error ||
-              (res.status === 404
-                ? "Rota /api/extract-volunteers não encontrada (404). Recarregue ou republicar o app."
-                : "Erro ao ler imagem.")
-          );
-        }
-        const list = Array.isArray(data.volunteers) ? data.volunteers : [];
-        if (list.length === 0) {
-          setExtractError("Nenhum nome de voluntário foi identificado nesta imagem.");
-        } else {
-          setExtractedItems(
-            list.map((v) => ({
-              ...v,
-              name: formatVolunteerName(v.name),
-              selected: true,
-            }))
-          );
-          window.setTimeout(() => {
-            resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }, 100);
-        }
-      } finally {
-        window.clearTimeout(timeoutId);
-        setIsExtracting(false);
-      }
+      await runVolunteerExtraction(prepared.dataUrl, prepared.mimeType);
     } catch (err) {
       setIsPreparingImage(false);
       setIsExtracting(false);
-      if (err instanceof DOMException && err.name === "AbortError") {
-        setExtractError("A leitura demorou mais que o esperado. Tente novamente.");
-      } else {
-        setExtractError(
-          err instanceof Error
-            ? err.message
-            : "Não foi possível extrair os voluntários da imagem."
-        );
-      }
+      setExtractError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível extrair os voluntários da imagem."
+      );
     }
   };
 
@@ -721,9 +739,26 @@ export function VolunteersView({
             )}
 
             {extractError && (
-              <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{extractError}</span>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{extractError}</span>
+                </div>
+                {lastExtractImageRef.current && !isExtracting && !isPreparingImage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const saved = lastExtractImageRef.current;
+                      if (saved) {
+                        void runVolunteerExtraction(saved.dataUrl, saved.mimeType);
+                      }
+                    }}
+                    className="self-start sm:self-center shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white border border-red-300 text-red-800 font-medium hover:bg-red-100 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Tentar novamente
+                  </button>
+                )}
               </div>
             )}
 
