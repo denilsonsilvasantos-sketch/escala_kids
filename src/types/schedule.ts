@@ -2,6 +2,8 @@ export type ShiftType = "manha" | "noite";
 
 export type VolunteerStatus = "pendente" | "confirmado" | "recusado";
 
+export type AttendanceStatus = "nao_registrado" | "presente" | "faltou";
+
 export type StatusFilterType =
   | "todos"
   | "pendente"
@@ -35,6 +37,7 @@ export interface ScheduleEntry {
   phone: string;
   status: VolunteerStatus;
   messageSent: boolean;
+  attendance?: AttendanceStatus;
 }
 
 export interface MessageTemplatesState {
@@ -74,7 +77,7 @@ export interface ExtractedVolunteerOccurrence {
   role: string;
 }
 
-export type AppView = "escala" | "voluntarios" | "modelos" | "importar";
+export type AppView = "escala" | "chamada" | "voluntarios" | "modelos" | "importar";
 
 export type VolunteerRoleKey =
   | "louvor"

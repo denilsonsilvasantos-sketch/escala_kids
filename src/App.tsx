@@ -9,6 +9,7 @@ import { CloudSyncModal } from "./components/CloudSyncModal";
 import { ContactMatchModal } from "./components/ContactMatchModal";
 import { VolunteersView } from "./components/VolunteersView";
 import { TestSendModal } from "./components/TestSendModal";
+import { ChamadaView } from "./components/ChamadaView";
 import {
   DEFAULT_TEMPLATES,
   EXTRA_IMAGE_ENTRIES_15_11,
@@ -20,6 +21,7 @@ import { OFFICIAL_VOLUNTEERS } from "./data/officialVolunteers";
 import { OFFICIAL_VOLUNTEER_BIRTHDAYS } from "./data/officialBirthdays";
 import type {
   AppView,
+  AttendanceStatus,
   ContactLink,
   ContactMatchCandidate,
   ExtractedVolunteerOccurrence,
@@ -92,9 +94,10 @@ function loadJson<T>(key: string, fallback: T): T {
   }
 }
 
-type RawStoredEntry = Omit<ScheduleEntry, "messageSent" | "status"> & {
+type RawStoredEntry = Omit<ScheduleEntry, "messageSent" | "status" | "attendance"> & {
   status?: VolunteerStatus | "enviado";
   messageSent?: boolean;
+  attendance?: AttendanceStatus;
 };
 
 function normalizeEntry(raw: RawStoredEntry): ScheduleEntry {
@@ -109,6 +112,10 @@ function normalizeEntry(raw: RawStoredEntry): ScheduleEntry {
     legacyStatus === "confirmado" || legacyStatus === "recusado"
       ? legacyStatus
       : "pendente";
+  const normalizedAttendance: AttendanceStatus =
+    raw.attendance === "presente" || raw.attendance === "faltou"
+      ? raw.attendance
+      : "nao_registrado";
 
   return {
     id: raw.id,
@@ -119,6 +126,7 @@ function normalizeEntry(raw: RawStoredEntry): ScheduleEntry {
     phone: raw.phone || "",
     status: normalizedStatus,
     messageSent,
+    attendance: normalizedAttendance,
   };
 }
 
@@ -343,6 +351,8 @@ export default function App() {
   const [needsSchemaSetup, setNeedsSchemaSetup] = useState(false);
   const [needsProfileSchemaUpdate, setNeedsProfileSchemaUpdate] =
     useState(false);
+  const [needsAttendanceSchemaUpdate, setNeedsAttendanceSchemaUpdate] =
+    useState(false);
 
   const pendingMutationsRef = useRef(0);
   const phoneDebounceTimersRef = useRef<Record<string, number>>({});
@@ -425,6 +435,7 @@ export default function App() {
       contactLinks?: unknown;
       volunteerProfiles?: unknown;
       needsProfileSchemaUpdate?: boolean;
+      needsAttendanceSchemaUpdate?: boolean;
       templates?: unknown;
     }) => {
       const cloudEntries = Array.isArray(data.entries)
@@ -465,6 +476,9 @@ export default function App() {
 
       if (typeof data.needsProfileSchemaUpdate === "boolean") {
         setNeedsProfileSchemaUpdate(data.needsProfileSchemaUpdate);
+      }
+      if (typeof data.needsAttendanceSchemaUpdate === "boolean") {
+        setNeedsAttendanceSchemaUpdate(data.needsAttendanceSchemaUpdate);
       }
 
       if (
@@ -514,6 +528,7 @@ export default function App() {
           configured?: boolean;
           needsSchemaSetup?: boolean;
           needsProfileSchemaUpdate?: boolean;
+          needsAttendanceSchemaUpdate?: boolean;
           error?: string;
           state?: Record<string, unknown>;
         } = {};
@@ -527,6 +542,9 @@ export default function App() {
           if (data.needsProfileSchemaUpdate) {
             setNeedsProfileSchemaUpdate(true);
           }
+          if (data.needsAttendanceSchemaUpdate) {
+            setNeedsAttendanceSchemaUpdate(true);
+          }
           throw new Error(data.error || "Erro ao salvar alteração na nuvem.");
         }
         setNeedsSchemaSetup(false);
@@ -536,6 +554,14 @@ export default function App() {
           actionBody.action === "mark_birthday_sent"
         ) {
           setNeedsProfileSchemaUpdate(false);
+        }
+        if (
+          actionBody.action === "bulk_update_attendance" ||
+          (actionBody.action === "update_entry" &&
+            typeof (actionBody.patch as Record<string, unknown> | undefined)
+              ?.attendance === "string")
+        ) {
+          setNeedsAttendanceSchemaUpdate(false);
         }
         setSyncError(null);
         return data;
@@ -604,6 +630,7 @@ export default function App() {
           configured?: boolean;
           needsSchemaSetup?: boolean;
           needsProfileSchemaUpdate?: boolean;
+          needsAttendanceSchemaUpdate?: boolean;
           error?: string;
           entries?: unknown;
           contactBook?: unknown;
@@ -633,6 +660,7 @@ export default function App() {
         }
         setNeedsSchemaSetup(false);
         setNeedsProfileSchemaUpdate(Boolean(data.needsProfileSchemaUpdate));
+        setNeedsAttendanceSchemaUpdate(Boolean(data.needsAttendanceSchemaUpdate));
 
         const cloudEntries = Array.isArray(data.entries)
           ? (data.entries as RawStoredEntry[]).map(normalizeEntry)
@@ -827,6 +855,34 @@ export default function App() {
     void postCloudAction({
       action: "reset_date_statuses",
       date: dateISO,
+    });
+  };
+
+  const handleUpdateAttendance = (id: string, attendance: AttendanceStatus) => {
+    setEntries((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, attendance } : e))
+    );
+    void postCloudAction({
+      action: "update_entry",
+      id,
+      patch: { attendance },
+    });
+  };
+
+  const handleBulkUpdateAttendance = (
+    updates: { id: string; attendance: AttendanceStatus }[]
+  ) => {
+    if (updates.length === 0) return;
+    const mapById = new Map(updates.map((u) => [u.id, u.attendance]));
+    setEntries((prev) =>
+      prev.map((e) => {
+        const nextAtt = mapById.get(e.id);
+        return nextAtt ? { ...e, attendance: nextAtt } : e;
+      })
+    );
+    void postCloudAction({
+      action: "bulk_update_attendance",
+      updates,
     });
   };
 
@@ -1058,6 +1114,7 @@ export default function App() {
       phone: resolvedPhone,
       status: "pendente",
       messageSent: false,
+      attendance: "nao_registrado",
     };
 
     const nextEntries = [...entriesRef.current, createdEntry].map((e) => {
@@ -1101,6 +1158,7 @@ export default function App() {
         phone: savedPhone || e.phone,
         status: "pendente",
         messageSent: false,
+        attendance: "nao_registrado",
       };
     });
     setEntries((prev) => [...prev, ...cloned]);
@@ -1131,6 +1189,7 @@ export default function App() {
         phone: savedPhone,
         status: "pendente",
         messageSent: false,
+        attendance: "nao_registrado",
       };
     });
 
@@ -1212,6 +1271,7 @@ export default function App() {
           phone: resolvedPhone,
           status: "pendente" as const,
           messageSent: false,
+          attendance: "nao_registrado" as const,
         };
       }
       if (
@@ -1234,6 +1294,7 @@ export default function App() {
         phone: resolvedPhone,
         status: "pendente",
         messageSent: false,
+        attendance: "nao_registrado",
       },
     });
     if (normKey) {
@@ -1819,6 +1880,23 @@ export default function App() {
             volunteerProfiles={volunteerProfiles}
             onReplaceVolunteer={handleReplaceVolunteer}
             onOpenTestSend={() => setIsTestSendOpen(true)}
+            onOpenChamada={() => setActiveView("chamada")}
+          />
+        )}
+
+        {activeView === "chamada" && (
+          <ChamadaView
+            sundayISO={sundayISO}
+            onChangeSundayISO={(iso) => {
+              setSundayISO(iso);
+              setSelectedIds({});
+            }}
+            entries={entries}
+            contactNames={contactNames}
+            contactLinks={contactLinks}
+            needsAttendanceSchemaUpdate={needsAttendanceSchemaUpdate}
+            onUpdateAttendance={handleUpdateAttendance}
+            onBulkUpdateAttendance={handleBulkUpdateAttendance}
           />
         )}
 
@@ -1907,6 +1985,7 @@ export default function App() {
         syncError={syncError}
         needsSchemaSetup={needsSchemaSetup}
         needsProfileSchemaUpdate={needsProfileSchemaUpdate}
+        needsAttendanceSchemaUpdate={needsAttendanceSchemaUpdate}
         onRefreshFromCloud={() => pullStateFromCloud(false)}
       />
 

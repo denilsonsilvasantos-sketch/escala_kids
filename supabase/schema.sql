@@ -17,12 +17,16 @@ create table public.escala_entries (
   phone text not null default '',
   status text not null default 'pendente' check (status in ('pendente', 'confirmado', 'recusado')),
   message_sent boolean not null default false,
+  attendance text not null default 'nao_registrado' check (attendance in ('nao_registrado', 'presente', 'faltou')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 create index idx_escala_entries_date
   on public.escala_entries (date);
+
+create index idx_escala_entries_attendance
+  on public.escala_entries (date, attendance);
 
 -- 2. Tabela de catálogo de contatos (pessoa -> WhatsApp, aniversário, funções, turnos e família)
 create table public.escala_contacts (

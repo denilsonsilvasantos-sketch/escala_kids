@@ -127,6 +127,16 @@ function isMissingColumnError(err: { code?: string; message?: string } | null): 
   );
 }
 
+const ENTRIES_BASE_SELECT =
+  "id, date, shift, group_id, volunteer_name, phone, status, message_sent";
+const ENTRIES_EXTENDED_SELECT =
+  "id, date, shift, group_id, volunteer_name, phone, status, message_sent, attendance";
+
+function normalizeAttendanceServer(val: unknown): "nao_registrado" | "presente" | "faltou" {
+  if (val === "presente" || val === "faltou") return val;
+  return "nao_registrado";
+}
+
 const CONTACTS_BASE_SELECT = "name_key, volunteer_name, phone";
 const CONTACTS_EXTENDED_SELECT =
   "name_key, volunteer_name, phone, birth_day, birth_month, roles, preferred_shifts, family_group_id, family_group_name, family_sync_mode, birthday_sent_year";
@@ -1114,13 +1124,9 @@ export async function handleCloudStateGet(): Promise<HandlerResult> {
       return { status: 200, body: { configured: false } };
     }
 
-    const [entriesRes, extendedContactsRes, linksRes, templatesRes] =
+    const [extendedEntriesRes, extendedContactsRes, linksRes, templatesRes] =
       await Promise.all([
-        db
-          .from("escala_entries")
-          .select(
-            "id, date, shift, group_id, volunteer_name, phone, status, message_sent"
-          ),
+        db.from("escala_entries").select(ENTRIES_EXTENDED_SELECT),
         db.from("escala_contacts").select(CONTACTS_EXTENDED_SELECT),
         db
           .from("escala_contact_links")
@@ -1133,6 +1139,29 @@ export async function handleCloudStateGet(): Promise<HandlerResult> {
           .eq("id", "default")
           .maybeSingle(),
       ]);
+
+    let entriesRes: {
+      data: Array<Record<string, unknown>> | null;
+      error: { code?: string; message?: string } | null;
+    } = extendedEntriesRes as unknown as {
+      data: Array<Record<string, unknown>> | null;
+      error: { code?: string; message?: string } | null;
+    };
+    let needsAttendanceSchemaUpdate = false;
+
+    if (
+      entriesRes.error &&
+      !isMissingTableError(entriesRes.error) &&
+      isMissingColumnError(entriesRes.error)
+    ) {
+      needsAttendanceSchemaUpdate = true;
+      entriesRes = (await db
+        .from("escala_entries")
+        .select(ENTRIES_BASE_SELECT)) as unknown as {
+        data: Array<Record<string, unknown>> | null;
+        error: { code?: string; message?: string } | null;
+      };
+    }
 
     let contactsRes: { data: Array<Record<string, unknown>> | null; error: { code?: string; message?: string } | null } =
       extendedContactsRes as unknown as {
@@ -1192,7 +1221,9 @@ export async function handleCloudStateGet(): Promise<HandlerResult> {
           db
             .from("escala_entries")
             .select(
-              "id, date, shift, group_id, volunteer_name, phone, status, message_sent"
+              needsAttendanceSchemaUpdate
+                ? ENTRIES_BASE_SELECT
+                : ENTRIES_EXTENDED_SELECT
             ),
           db
             .from("escala_contacts")
@@ -1209,7 +1240,8 @@ export async function handleCloudStateGet(): Promise<HandlerResult> {
             .maybeSingle(),
         ]);
 
-      currentEntries = freshEntriesRes.data || [];
+      currentEntries =
+        (freshEntriesRes.data as unknown as Array<Record<string, unknown>>) || [];
       currentContacts =
         (freshContactsRes.data as unknown as Array<Record<string, unknown>>) || [];
       currentLinks = freshLinksRes.data || [];
@@ -1253,7 +1285,9 @@ export async function handleCloudStateGet(): Promise<HandlerResult> {
           db
             .from("escala_entries")
             .select(
-              "id, date, shift, group_id, volunteer_name, phone, status, message_sent"
+              needsAttendanceSchemaUpdate
+                ? ENTRIES_BASE_SELECT
+                : ENTRIES_EXTENDED_SELECT
             ),
           db
             .from("escala_templates")
@@ -1261,7 +1295,9 @@ export async function handleCloudStateGet(): Promise<HandlerResult> {
             .eq("id", "default")
             .maybeSingle(),
         ]);
-        currentEntries = decEntriesRes.data || currentEntries;
+        currentEntries =
+          (decEntriesRes.data as unknown as Array<Record<string, unknown>>) ||
+          currentEntries;
         currentTemplates = decTemplatesRes.data || currentTemplates;
       }
     }
@@ -1272,6 +1308,7 @@ export async function handleCloudStateGet(): Promise<HandlerResult> {
       linksData: currentLinks,
       templatesData: currentTemplates,
       needsProfileSchemaUpdate,
+      needsAttendanceSchemaUpdate,
     });
   } catch (err) {
     console.error("Erro ao carregar dados do Supabase:", err);
@@ -1291,6 +1328,7 @@ function formatCloudStateResponse(params: {
   linksData: Array<Record<string, unknown>>;
   templatesData: Record<string, unknown> | null;
   needsProfileSchemaUpdate?: boolean;
+  needsAttendanceSchemaUpdate?: boolean;
 }): HandlerResult {
   const entries = params.entriesData.map((row) => ({
     id: row.id,
@@ -1301,6 +1339,7 @@ function formatCloudStateResponse(params: {
     phone: row.phone || "",
     status: row.status || "pendente",
     messageSent: Boolean(row.message_sent),
+    attendance: normalizeAttendanceServer(row.attendance),
   }));
 
   const contactBook: Record<string, string> = {};
@@ -1359,6 +1398,7 @@ function formatCloudStateResponse(params: {
     body: {
       configured: true,
       needsProfileSchemaUpdate: Boolean(params.needsProfileSchemaUpdate),
+      needsAttendanceSchemaUpdate: Boolean(params.needsAttendanceSchemaUpdate),
       entries,
       contactBook,
       contactNames,
@@ -1397,6 +1437,7 @@ export async function handleCloudStatePut(rawBody: unknown): Promise<HandlerResu
           phone: string;
           status: "pendente" | "confirmado" | "recusado";
           messageSent: boolean;
+          attendance?: "nao_registrado" | "presente" | "faltou";
         }>;
         contactBook?: Record<string, string>;
         contactNames?: Record<string, string>;
@@ -1427,13 +1468,21 @@ export async function handleCloudStatePut(rawBody: unknown): Promise<HandlerResu
         phone: e.phone || "",
         status: e.status || "pendente",
         message_sent: Boolean(e.messageSent),
+        attendance: normalizeAttendanceServer(e.attendance),
         updated_at: nowIso,
       }));
 
       if (entryRows.length > 0) {
-        const { error: upsertErr } = await db
+        let { error: upsertErr } = await db
           .from("escala_entries")
           .upsert(entryRows, { onConflict: "id" });
+        if (upsertErr && !isMissingTableError(upsertErr) && isMissingColumnError(upsertErr)) {
+          const baseEntryRows = entryRows.map(({ attendance: _att, ...rest }) => rest);
+          const retryRes = await db
+            .from("escala_entries")
+            .upsert(baseEntryRows, { onConflict: "id" });
+          upsertErr = retryRes.error;
+        }
         if (upsertErr) {
           if (isMissingTableError(upsertErr)) {
             return {
@@ -2046,22 +2095,28 @@ export async function handleCloudStatePost(rawBody: unknown): Promise<HandlerRes
         phone: string;
         status: "pendente" | "confirmado" | "recusado";
         messageSent: boolean;
+        attendance?: "nao_registrado" | "presente" | "faltou";
       };
       if (entry && entry.id) {
-        await db.from("escala_entries").upsert(
-          {
-            id: entry.id,
-            date: entry.date,
-            shift: entry.shift,
-            group_id: entry.groupId,
-            volunteer_name: formatVolunteerNameServer(entry.volunteerName || ""),
-            phone: (entry.phone || "").trim(),
-            status: entry.status || "pendente",
-            message_sent: Boolean(entry.messageSent),
-            updated_at: nowIso,
-          },
-          { onConflict: "id" }
-        );
+        const rowPayload = {
+          id: entry.id,
+          date: entry.date,
+          shift: entry.shift,
+          group_id: entry.groupId,
+          volunteer_name: formatVolunteerNameServer(entry.volunteerName || ""),
+          phone: (entry.phone || "").trim(),
+          status: entry.status || "pendente",
+          message_sent: Boolean(entry.messageSent),
+          attendance: normalizeAttendanceServer(entry.attendance),
+          updated_at: nowIso,
+        };
+        const { error: upEntryErr } = await db
+          .from("escala_entries")
+          .upsert(rowPayload, { onConflict: "id" });
+        if (upEntryErr && isMissingColumnError(upEntryErr)) {
+          const { attendance: _att, ...basePayload } = rowPayload;
+          await db.from("escala_entries").upsert(basePayload, { onConflict: "id" });
+        }
       }
     } else if (action === "update_entry") {
       const id = String(body.id || "");
@@ -2074,7 +2129,60 @@ export async function handleCloudStatePost(rawBody: unknown): Promise<HandlerRes
         if (typeof patch.volunteerName === "string") {
           updatePayload.volunteer_name = formatVolunteerNameServer(patch.volunteerName);
         }
-        await db.from("escala_entries").update(updatePayload).eq("id", id);
+        if (typeof patch.attendance === "string") {
+          updatePayload.attendance = normalizeAttendanceServer(patch.attendance);
+        }
+        const { error: updErr } = await db
+          .from("escala_entries")
+          .update(updatePayload)
+          .eq("id", id);
+        if (updErr) {
+          if (isMissingColumnError(updErr) && typeof patch.attendance === "string") {
+            return {
+              status: 400,
+              body: {
+                needsAttendanceSchemaUpdate: true,
+                error:
+                  "Execute o script supabase/migration_chamada.sql no SQL Editor do Supabase para salvar a chamada na nuvem.",
+              },
+            };
+          }
+          return { status: 500, body: { error: updErr.message } };
+        }
+      }
+    } else if (action === "bulk_update_attendance") {
+      const updates = Array.isArray(body.updates)
+        ? (body.updates as Array<{ id?: string; attendance?: unknown }>)
+        : [];
+      const groupsByAttendance: Record<string, string[]> = {
+        presente: [],
+        faltou: [],
+        nao_registrado: [],
+      };
+      for (const item of updates) {
+        if (!item || typeof item.id !== "string" || !item.id.trim()) continue;
+        const att = normalizeAttendanceServer(item.attendance);
+        groupsByAttendance[att].push(item.id.trim());
+      }
+      for (const [att, ids] of Object.entries(groupsByAttendance)) {
+        if (ids.length === 0) continue;
+        const { error: bulkErr } = await db
+          .from("escala_entries")
+          .update({ attendance: att, updated_at: nowIso })
+          .in("id", ids);
+        if (bulkErr) {
+          if (isMissingColumnError(bulkErr)) {
+            return {
+              status: 400,
+              body: {
+                needsAttendanceSchemaUpdate: true,
+                error:
+                  "Execute o script supabase/migration_chamada.sql no SQL Editor do Supabase para salvar a chamada na nuvem.",
+              },
+            };
+          }
+          return { status: 500, body: { error: bulkErr.message } };
+        }
       }
     } else if (action === "delete_entry") {
       const id = String(body.id || "");
@@ -2117,9 +2225,16 @@ export async function handleCloudStatePost(rawBody: unknown): Promise<HandlerRes
               ? e.status
               : "pendente",
           message_sent: Boolean(e.messageSent),
+          attendance: normalizeAttendanceServer(e.attendance),
           updated_at: nowIso,
         }));
-        await db.from("escala_entries").upsert(rows, { onConflict: "id" });
+        const { error: addErr } = await db
+          .from("escala_entries")
+          .upsert(rows, { onConflict: "id" });
+        if (addErr && isMissingColumnError(addErr)) {
+          const baseRows = rows.map(({ attendance: _att, ...rest }) => rest);
+          await db.from("escala_entries").upsert(baseRows, { onConflict: "id" });
+        }
       }
     } else if (action === "upsert_link") {
       const link = body.link as {

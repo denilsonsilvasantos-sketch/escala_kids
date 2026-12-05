@@ -58,6 +58,10 @@ import {
   renderBirthdayMessage,
   ROLE_LABEL_BY_KEY,
 } from "../utils/volunteerRoles";
+import {
+  computeVolunteerAttendance,
+  formatAttendanceSummaryShort,
+} from "../utils/attendance";
 import { VolunteerProfileModal } from "./VolunteerProfileModal";
 
 interface VolunteersViewProps {
@@ -188,6 +192,11 @@ export function VolunteersView({
 
     return list.sort((a, b) => a.displayName.localeCompare(b.displayName, "pt-BR"));
   }, [directory, contactLinks]);
+
+  const attendanceSummary = useMemo(
+    () => computeVolunteerAttendance(entries, contactLinks, contactNames),
+    [entries, contactLinks, contactNames]
+  );
 
   const nowDate = useMemo(() => new Date(), []);
   const currentYear = nowDate.getFullYear();
@@ -1176,7 +1185,13 @@ export function VolunteersView({
                   )}
                   <button
                     type="button"
-                    onClick={() => exportVolunteersToExcel(peopleList, volunteerProfiles)}
+                    onClick={() =>
+                      exportVolunteersToExcel(
+                        peopleList,
+                        volunteerProfiles,
+                        attendanceSummary.byKey
+                      )
+                    }
                     disabled={peopleList.length === 0}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                   >
@@ -1185,7 +1200,13 @@ export function VolunteersView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => exportVolunteersToPdf(peopleList, volunteerProfiles)}
+                    onClick={() =>
+                      exportVolunteersToPdf(
+                        peopleList,
+                        volunteerProfiles,
+                        attendanceSummary.byKey
+                      )
+                    }
                     disabled={peopleList.length === 0}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                   >
@@ -1231,6 +1252,8 @@ export function VolunteersView({
                       profile.preferredShifts.length > 0 ||
                       profile.familyGroupId
                   );
+                  const personAtt = attendanceSummary.byKey[person.primaryKey];
+                  const personAttLabel = formatAttendanceSummaryShort(personAtt);
 
                   const commitEdit = () => {
                     const formatted = formatVolunteerName(editingNameDraft);
@@ -1403,6 +1426,25 @@ export function VolunteersView({
                                 </span>
                                 <span className="text-emerald-800 font-medium">
                                   {profile.familyGroupName}
+                                </span>
+                              </>
+                            )}
+
+                            {personAttLabel && (
+                              <>
+                                <span className="text-zinc-300" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span
+                                  className={`font-mono-tabular font-medium ${
+                                    personAtt?.nivel === "baixa_frequencia"
+                                      ? "text-red-700"
+                                      : personAtt?.nivel === "atencao"
+                                        ? "text-amber-700"
+                                        : "text-emerald-700"
+                                  }`}
+                                >
+                                  {personAttLabel}
                                 </span>
                               </>
                             )}

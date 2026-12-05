@@ -23,6 +23,7 @@ import {
   Eye,
   FlaskConical,
   RotateCcw,
+  ClipboardCheck,
 } from "lucide-react";
 import type {
   ContactLink,
@@ -55,6 +56,7 @@ import {
 import { WhatsAppPreviewCard } from "./WhatsAppPreviewCard";
 import { ReplaceVolunteerModal } from "./ReplaceVolunteerModal";
 import { formatVolunteerName } from "../utils/contacts";
+import { getEntryAttendance } from "../utils/attendance";
 
 interface ScheduleWorkspaceProps {
   sundayISO: string;
@@ -84,6 +86,7 @@ interface ScheduleWorkspaceProps {
   onCommitName?: (entryId: string, name: string) => void;
   onCommitPhone?: (entryId: string, phone: string) => void;
   onOpenTestSend: () => void;
+  onOpenChamada?: () => void;
 }
 
 const CATEGORY_LABELS: Record<GroupCategory, string> = {
@@ -139,6 +142,7 @@ export function ScheduleWorkspace({
   onCommitName,
   onCommitPhone,
   onOpenTestSend,
+  onOpenChamada,
 }: ScheduleWorkspaceProps) {
   const [shiftFilter, setShiftFilter] = useState<"todos" | ShiftType>("noite");
   const [statusFilter, setStatusFilter] = useState<StatusFilterType>("todos");
@@ -668,6 +672,32 @@ export function ScheduleWorkspace({
                                       Não enviada
                                     </span>
                                   )}
+
+                                  {(() => {
+                                    const att = getEntryAttendance(entry);
+                                    if (att === "nao_registrado") return null;
+                                    return (
+                                      <>
+                                        <span
+                                          className="text-zinc-300 shrink-0"
+                                          aria-hidden="true"
+                                        >
+                                          ·
+                                        </span>
+                                        <span
+                                          className={`text-[11.5px] font-medium whitespace-nowrap ${
+                                            att === "presente"
+                                              ? "text-emerald-700"
+                                              : "text-red-700"
+                                          }`}
+                                        >
+                                          {att === "presente"
+                                            ? "Presente"
+                                            : "Faltou"}
+                                        </span>
+                                      </>
+                                    );
+                                  })()}
                                 </div>
                               </div>
                             </div>
@@ -926,6 +956,22 @@ export function ScheduleWorkspace({
                   {currentGreeting}
                 </strong>
               </span>
+
+              {onOpenChamada && (
+                <>
+                  <span className="text-zinc-300" aria-hidden="true">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenChamada}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium rounded-md border border-emerald-200 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer"
+                  >
+                    <ClipboardCheck className="w-3 h-3 text-emerald-700" />
+                    <span>Fazer chamada ({dateDDMM})</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

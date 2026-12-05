@@ -2,6 +2,7 @@ import {
   Send,
   Plus,
   CalendarCheck,
+  ClipboardCheck,
   MessageSquareText,
   ImageUp,
   RefreshCw,
@@ -44,9 +45,15 @@ export function Header({
       icon: CalendarCheck,
     },
     {
+      id: "chamada",
+      label: "Chamada",
+      mobileLabel: "Chamada",
+      icon: ClipboardCheck,
+    },
+    {
       id: "voluntarios",
       label: "Voluntários",
-      mobileLabel: "Voluntários",
+      mobileLabel: "Equipe",
       icon: Users,
     },
     {
@@ -166,7 +173,7 @@ export function Header({
       {/* Mobile Fixed Bottom Navigation Bar */}
       <nav
         aria-label="Navegação inferior"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DB] grid grid-cols-4 h-14 pb-[env(safe-area-inset-bottom)]"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E3DB] grid grid-cols-5 h-14 pb-[env(safe-area-inset-bottom)]"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
